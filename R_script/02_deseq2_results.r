@@ -1,81 +1,74 @@
-suppressPackageStartupMessages({
-  library(DESeq2)
-  library(dplyr)
-  library(tibble)
-})
+library(DESeq2)
 
 dir.create("../R_objects", showWarnings = FALSE, recursive = TRUE)
 dir.create("../results", showWarnings = FALSE, recursive = TRUE)
 
-message("Loading input objects...")
-input_obj <- readRDS("../R_objects/input_data.rds")
-gene_annot <- readRDS("../R_objects/gene_annot.rds")
+print("loading")
+obj <- readRDS("../R_objects/input_data.rds")
+ann <- readRDS("../R_objects/gene_annot.rds")
 
-count_mat <- input_obj$count_mat
-coldata <- input_obj$coldata
+cm <- obj$count_mat
+cd <- obj$coldata
 
-message("Running DESeq2...")
-dds <- DESeqDataSetFromMatrix(
-  countData = count_mat,
-  colData = coldata,
-  design = ~ condition
-)
+print("running deseq")
+d <- DESeqDataSetFromMatrix(countData = cm, colData = cd, design = ~ condition)
 
-dds <- dds[rowSums(counts(dds)) >= 10, ]
-dds <- DESeq(dds)
+d <- d[rowSums(counts(d)) >= 10, ]
+d <- DESeq(d)
 
-saveRDS(dds, file = "../R_objects/dds.rds")
-message("Saved: ../R_objects/dds.rds")
+saveRDS(d, file = "../R_objects/dds.rds")
+print("saved dds")
 
-vsd <- vst(dds, blind = FALSE)
-saveRDS(vsd, file = "../R_objects/vsd.rds")
-message("Saved: ../R_objects/vsd.rds")
+v <- vst(d, blind = FALSE)
+saveRDS(v, file = "../R_objects/vsd.rds")
+print("saved vsd")
 
-res <- results(dds, contrast = c("condition", "test", "control"),alpha = 0.05)
-saveRDS(res, file = "../R_objects/res.rds")
-message("Saved: ../R_objects/res.rds")
+r <- results(d, contrast = c("condition", "test", "control"), alpha = 0.05)
+saveRDS(r, file = "../R_objects/res.rds")
+print("saved res")
 
-message("Annotating results...")
-res_df <- as.data.frame(res) %>%
-  rownames_to_column("gene_id") %>%
-  left_join(gene_annot, by = "gene_id") %>%
-  relocate(chr, start, end, strand, gene_name, gene_biotype, .after = gene_id) %>%
-  mutate(
-    display_name = ifelse(is.na(gene_name) | gene_name == "", gene_id, gene_name),
-    padj_plot = ifelse(is.na(padj) | padj <= 0, 1, padj),
-    category = case_when(
-      !is.na(padj) & padj < 0.05 & log2FoldChange >= 1 ~ "Upregulated",
-      !is.na(padj) & padj < 0.05 & log2FoldChange <= -1 ~ "Downregulated",
-      TRUE ~ "Not significant"
-    )
-  )
+print("annotating")
+rd <- as.data.frame(r)
+rd$gene_id <- rownames(rd)
 
-saveRDS(res_df, file = "../R_objects/res_df.rds")
-message("Saved: ../R_objects/res_df.rds")
+idx <- match(rd$gene_id, ann$gene_id)
+rd$chr <- ann$chr[idx]
+rd$start <- ann$start[idx]
+rd$end <- ann$end[idx]
+rd$strand <- ann$strand[idx]
+rd$gene_name <- ann$gene_name[idx]
+rd$gene_biotype <- ann$gene_biotype[idx]
 
-res_filtered <- res_df %>%
-  filter(!is.na(padj), padj < 0.05, abs(log2FoldChange) >= 1) %>%
-  arrange(padj, desc(abs(log2FoldChange)))
+rd <- rd[, c("gene_id", "chr", "start", "end", "strand", "gene_name", "gene_biotype",
+             "baseMean", "log2FoldChange", "lfcSE", "stat", "pvalue", "padj")]
+rownames(rd) <- NULL
 
-saveRDS(res_filtered, file = "../R_objects/res_filtered.rds")
-message("Saved: ../R_objects/res_filtered.rds")
+rd$display_name <- ifelse(is.na(rd$gene_name) | rd$gene_name == "", rd$gene_id, rd$gene_name)
+rd$padj_plot <- ifelse(is.na(rd$padj) | rd$padj <= 0, 1, rd$padj)
 
-write.csv(gene_annot, "../results/gene_annotation_from_gtf.csv", row.names = FALSE, quote = FALSE)
-write.csv(as.data.frame(counts(dds, normalized = TRUE)), "../results/normalized_counts.csv", quote = FALSE)
-write.csv(as.data.frame(assay(vsd)), "../results/vst_transformed_counts.csv", quote = FALSE)
+rd$category <- "Not significant"
+rd$category[which(rd$padj < 0.05 & rd$log2FoldChange >= 1)] <- "Upregulated"
+rd$category[which(rd$padj < 0.05 & rd$log2FoldChange <= -1)] <- "Downregulated"
 
-write.csv(
-  res_df %>%
-    select(gene_id, chr, start, end, strand, gene_name, gene_biotype,
-           baseMean, log2FoldChange, lfcSE, stat, pvalue, padj, category),
-  "../results/result_all_annotated_with_category.csv",
-  row.names = FALSE, quote = FALSE
-)
+saveRDS(rd, file = "../R_objects/res_df.rds")
+print("saved res_df")
 
-write.csv(
-  res_filtered %>%
-    select(gene_id, chr, start, end, strand, gene_name, gene_biotype,
-           baseMean, log2FoldChange, lfcSE, stat, pvalue, padj, category),
-  "../results/result_filtered_annotated_with_category.csv",
-  row.names = FALSE, quote = FALSE
-)
+rf <- rd[which(rd$padj < 0.05 & abs(rd$log2FoldChange) >= 1), ]
+rf <- rf[order(rf$padj, -abs(rf$log2FoldChange)), ]
+rownames(rf) <- NULL
+
+saveRDS(rf, file = "../R_objects/res_filtered.rds")
+print("saved res_filtered")
+
+keep <- c("gene_id", "chr", "start", "end", "strand", "gene_name", "gene_biotype",
+          "baseMean", "log2FoldChange", "lfcSE", "stat", "pvalue", "padj", "category")
+
+write.csv(ann, "../results/gene_annotation_from_gtf.csv", row.names = FALSE, quote = FALSE)
+write.csv(as.data.frame(counts(d, normalized = TRUE)), "../results/normalized_counts.csv", quote = FALSE)
+write.csv(as.data.frame(assay(v)), "../results/vst_transformed_counts.csv", quote = FALSE)
+
+write.csv(rd[, keep], "../results/result_all_annotated_with_category.csv",
+          row.names = FALSE, quote = FALSE)
+
+write.csv(rf[, keep], "../results/result_filtered_annotated_with_category.csv",
+          row.names = FALSE, quote = FALSE)
