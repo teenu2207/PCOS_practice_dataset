@@ -1,6 +1,6 @@
-# Bulk RNA-seq Differential Expression Pipeline (PCOS vs Control)
+# Bulk RNA-seq Differential Expression Pipeline (PMOS vs Control)
 
-An R pipeline for differential expression analysis of bulk RNA-seq data using DESeq2. It compares PCOS samples against controls, annotates the results from a GTF file, produces the standard plots, and draws dot plots from pathway enrichment results.
+An R pipeline for differential expression analysis of bulk RNA-seq data using DESeq2. It compares PMOS samples against controls, annotates the results from a GTF file, produces the standard plots, and draws dot plots from pathway enrichment results.
 
 The pipeline is four scripts, run in order. Each script saves its results to disk, and the next script reads them.
 
