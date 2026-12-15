@@ -1,112 +1,107 @@
-suppressPackageStartupMessages({
-  library(dplyr)
-  library(tibble)
-  library(rtracklayer)
-})
+library(rtracklayer)
 
 args <- commandArgs(trailingOnly = TRUE)
-counts_file  <- args[1]
-coldata_file <- args[2]
-gtf_file     <- args[3]
+f1 <- args[1]
+f2 <- args[2]
+f3 <- args[3]
 
 dir.create("../R_objects", showWarnings = FALSE, recursive = TRUE)
 dir.create("../results", showWarnings = FALSE, recursive = TRUE)
 
-message("Current working directory: ", getwd())
-message("Reading count matrix and sample metadata...")
+print(getwd())
+print("reading files")
 
-sample_order <- c("NOPCOS5", "NOPCOS6", "PCOS1", "PCOS2", "PCOS3")
-label_control <- "Control"
-label_test <- "PCOS"
+ord <- c("NOPCOS5", "NOPCOS6", "PCOS1", "PCOS2", "PCOS3")
 
-count_raw <- read.csv(counts_file, row.names = 1, check.names = FALSE)
-coldata <- read.csv(coldata_file, row.names = 1)
+cnt <- read.csv(f1, row.names = 1, check.names = FALSE)
+meta <- read.csv(f2, row.names = 1)
 
-count_raw <- count_raw[, sample_order, drop = FALSE]
-coldata <- coldata[sample_order, , drop = FALSE]
-coldata$condition <- factor(coldata$condition, levels = c("control", "test"))
-coldata$condition_label <- factor(
-  ifelse(coldata$condition == "control", label_control, label_test),
-  levels = c(label_control, label_test)
-)
+cnt <- cnt[, ord, drop = FALSE]
+meta <- meta[ord, , drop = FALSE]
 
-count_mat <- as.matrix(count_raw)
-storage.mode(count_mat) <- "integer"
+meta$condition <- factor(meta$condition, levels = c("control", "test"))
+meta$condition_label <- ifelse(meta$condition == "control", "Control", "PCOS")
+meta$condition_label <- factor(meta$condition_label, levels = c("Control", "PCOS"))
 
-saveRDS(
-  list(
-    count_mat = count_mat,
-    coldata = coldata,
-    sample_order = sample_order
-  ),
-  file = "../R_objects/input_data.rds"
-)
-message("Saved: ../R_objects/input_data.rds")
+cm <- as.matrix(cnt)
+storage.mode(cm) <- "integer"
 
-message("Importing GTF annotation...")
-gtf_gr <- rtracklayer::import(gtf_file)
+saveRDS(list(count_mat = cm, coldata = meta, sample_order = ord),
+        file = "../R_objects/input_data.rds")
+print("saved input_data.rds")
 
-if ("type" %in% colnames(mcols(gtf_gr))) {
-  gene_gr <- gtf_gr[mcols(gtf_gr)$type == "gene"]
-} else {
-  gene_gr <- gtf_gr
+print("reading gtf")
+gtf <- import(f3)
+gd <- as.data.frame(gtf)
+
+if (!("gene_id" %in% colnames(gd))) {
+  stop("gtf has no gene_id")
 }
 
-if (length(gene_gr) == 0) {
-  message("No explicit gene entries found; summarizing by gene_id...")
-  if (!("gene_id" %in% colnames(mcols(gtf_gr)))) stop("GTF lacks gene_id.")
-  gtf_df <- as.data.frame(gtf_gr)
-  gtf_df <- gtf_df[!is.na(gtf_df$gene_id) & gtf_df$gene_id != "", , drop = FALSE]
-
-  if (!("gene_name" %in% colnames(gtf_df))) gtf_df$gene_name <- NA_character_
-  if (!("gene_biotype" %in% colnames(gtf_df))) {
-    if ("gene_type" %in% colnames(gtf_df)) {
-      gtf_df$gene_biotype <- gtf_df$gene_type
-    } else {
-      gtf_df$gene_biotype <- NA_character_
-    }
-  }
-
-  first_non_na <- function(x) {
-    x <- x[!is.na(x) & x != ""]
-    if (length(x) == 0) NA_character_ else x[1]
-  }
-
-  gene_annot <- gtf_df %>%
-    group_by(gene_id) %>%
-    summarise(
-      chr = as.character(dplyr::first(seqnames)),
-      start = min(start, na.rm = TRUE),
-      end = max(end, na.rm = TRUE),
-      strand = as.character(dplyr::first(strand)),
-      gene_name = first_non_na(gene_name),
-      gene_biotype = first_non_na(gene_biotype),
-      .groups = "drop"
-    )
-} else {
-  gene_df <- as.data.frame(gene_gr)
-  if (!("gene_id" %in% colnames(gene_df))) stop("Gene entries in GTF lack gene_id.")
-  if (!("gene_name" %in% colnames(gene_df))) gene_df$gene_name <- NA_character_
-  if (!("gene_biotype" %in% colnames(gene_df))) {
-    if ("gene_type" %in% colnames(gene_df)) {
-      gene_df$gene_biotype <- gene_df$gene_type
-    } else {
-      gene_df$gene_biotype <- NA_character_
-    }
-  }
-
-  gene_annot <- gene_df %>%
-    transmute(
-      gene_id = gene_id,
-      chr = as.character(seqnames),
-      start = start,
-      end = end,
-      strand = as.character(strand),
-      gene_name = gene_name,
-      gene_biotype = gene_biotype
-    ) %>%
-    distinct(gene_id, .keep_all = TRUE)
+if (!("gene_name" %in% colnames(gd))) {
+  gd$gene_name <- NA_character_
 }
 
-saveRDS(gene_annot, file = "../R_objects/gene_annot.rds")
-message("Saved: ../R_objects/gene_annot.rds")
+if (!("gene_biotype" %in% colnames(gd))) {
+  if ("gene_type" %in% colnames(gd)) {
+    gd$gene_biotype <- gd$gene_type
+  } else {
+    gd$gene_biotype <- NA_character_
+  }
+}
+
+gd$gene_id <- as.character(gd$gene_id)
+gd$gene_name <- as.character(gd$gene_name)
+gd$gene_biotype <- as.character(gd$gene_biotype)
+
+if ("type" %in% colnames(gd)) {
+  gg <- gd[which(gd$type == "gene"), ]
+} else {
+  gg <- gd
+}
+
+if (nrow(gg) == 0) {
+  print("no gene rows found, using gene_id instead")
+
+  tmp <- gd[!is.na(gd$gene_id) & gd$gene_id != "", ]
+  if (nrow(tmp) == 0) {
+    stop("no gene ids found")
+  }
+
+  ids <- unique(tmp$gene_id)
+  fi <- match(ids, tmp$gene_id)
+
+  s <- tapply(tmp$start, tmp$gene_id, min)
+  e <- tapply(tmp$end, tmp$gene_id, max)
+
+  nm <- tmp[!is.na(tmp$gene_name) & tmp$gene_name != "", ]
+  bt <- tmp[!is.na(tmp$gene_biotype) & tmp$gene_biotype != "", ]
+
+  ann <- data.frame(
+    gene_id = ids,
+    chr = as.character(tmp$seqnames[fi]),
+    start = as.integer(s[ids]),
+    end = as.integer(e[ids]),
+    strand = as.character(tmp$strand[fi]),
+    gene_name = nm$gene_name[match(ids, nm$gene_id)],
+    gene_biotype = bt$gene_biotype[match(ids, bt$gene_id)],
+    stringsAsFactors = FALSE
+  )
+} else {
+  ann <- data.frame(
+    gene_id = gg$gene_id,
+    chr = as.character(gg$seqnames),
+    start = gg$start,
+    end = gg$end,
+    strand = as.character(gg$strand),
+    gene_name = gg$gene_name,
+    gene_biotype = gg$gene_biotype,
+    stringsAsFactors = FALSE
+  )
+  ann <- ann[!duplicated(ann$gene_id), ]
+}
+
+rownames(ann) <- NULL
+
+saveRDS(ann, file = "../R_objects/gene_annot.rds")
+print("saved gene_annot.rds")
